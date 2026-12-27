@@ -1,0 +1,39 @@
+manifestVersion: 1
+id: fear-transmission-vpn
+implements:
+  - transmission
+storage:
+  dataRoot: data
+environment:
+  - name: SERVER_COUNTRIES
+    services:
+      - vpn
+    default: United States
+    note: Proton VPN countries to connect through, separated by commas.
+category: networking
+name: Transmission VPN
+version: "4.1.5"
+tagline: Transmission that only works through Proton VPN
+description: >-
+  Transmission with all of its traffic sent through Proton VPN. If the VPN is not connected, Transmission is offline.
+
+
+  It stands in for the official Transmission app, so Radarr, Sonarr and Prowlarr can use it. Do not run both at the same time.
+
+
+  Setup: create a WireGuard configuration in your Proton account with NAT-PMP (port forwarding) turned on, and save its private key as "wireguard_private_key" in this app's data/gluetun folder. Then restart the app. A paid Proton plan is required.
+releaseNotes: ""
+developer: Transmission
+website: https://transmissionbt.com/
+dependencies: []
+repo: https://github.com/FearDiamond/umbrel-apps
+support: https://github.com/FearDiamond/umbrel-apps/issues
+port: 9191
+gallery: []
+path: "/transmission/web/"
+defaultUsername: ""
+defaultPassword: ""
+submitter: FearDiamond
+submission: https://github.com/FearDiamond/umbrel-apps
+permissions:
+  - STORAGE_DOWNLOADS

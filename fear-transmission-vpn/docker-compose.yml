@@ -1,0 +1,58 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: fear-transmission-vpn_vpn_1
+      APP_PORT: 9091
+
+  # Needs NET_ADMIN and /dev/net/tun to create the VPN tunnel and its firewall.
+  vpn:
+    image: qmcgaw/gluetun:v3.41.4@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
+    # Waits for the key, so the app can be installed before the key is added.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - until [ -s /gluetun/wireguard_private_key ]; do echo "Waiting for wireguard_private_key"; sleep 5; done; exec /gluetun-entrypoint
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: protonvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY_SECRETFILE: /gluetun/wireguard_private_key
+      SERVER_COUNTRIES: United States
+      PORT_FORWARD_ONLY: "on"
+      VPN_PORT_FORWARDING: "on"
+      VPN_PORT_FORWARDING_UP_COMMAND: /bin/sh /set-peer-port.sh {{PORT}}
+      # Lets Umbrel, Radarr and Sonarr reach Transmission over the local network.
+      FIREWALL_INPUT_PORTS: "9091"
+    volumes:
+      - ${APP_DATA_DIR}/data/gluetun:/gluetun
+      - ${APP_DATA_DIR}/set-peer-port.sh:/set-peer-port.sh:ro
+    networks:
+      default:
+        # The name Radarr, Sonarr and Prowlarr use for the official Transmission app.
+        aliases:
+          - transmission_server_1
+    restart: on-failure
+
+  server:
+    image: linuxserver/transmission:4.1.5@sha256:5965c4fa29bdc5f2da0be179e12724c80c4afce1a839fcec265d534bd414c180
+    # Transmission has no network of its own: everything goes through the VPN container.
+    network_mode: service:vpn
+    # Transmission does not start until the VPN tunnel (tun0) exists.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - until [ -d /sys/class/net/tun0 ]; do echo "Waiting for the VPN"; sleep 3; done; exec /init
+    depends_on:
+      - vpn
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/config
+      - ${UMBREL_ROOT}/data/storage/downloads:/downloads
+    restart: on-failure
