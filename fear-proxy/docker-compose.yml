@@ -1,0 +1,97 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: fear-proxy_server_1
+      APP_PORT: 8080
+
+  server:
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    restart: on-failure
+    stop_grace_period: 15s
+    cap_add:
+      - NET_ADMIN
+    environment:
+      CF_DNS_API_TOKEN_FILE: /data/cloudflare_token
+    # Settings come from data/proxy on the Umbrel, never from this repository:
+    #   cloudflare_token   Cloudflare token with "Edit zone DNS" for the domain
+    #   proxy.conf         domain, address and services (see the README)
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        until [ -s /data/cloudflare_token ] && [ -s /data/proxy.conf ]; do
+          echo "Waiting for cloudflare_token and proxy.conf"
+          sleep 5
+        done
+        value() { sed -n "s/^$$1 //p" /data/proxy.conf | tr -d '\r' | head -n 1; }
+        domain="$$(value domain)"
+        address="$$(value address)"
+        case "$$domain" in ""|*[!a-z0-9.-]*) echo "Bad domain in proxy.conf"; sleep 30; exit 1;; esac
+        case "$$address" in */*) ;; *) echo "The address in proxy.conf needs a prefix, such as /24"; sleep 30; exit 1;; esac
+
+        # Docker gives the home network card no address, so set the chosen one.
+        for path in /sys/class/net/eth*; do
+          card="$${path##*/}"
+          if ip -4 addr show dev "$$card" | grep -q 'inet '; then
+            inside="$$(ip -4 addr show dev "$$card" | awk '/inet /{sub("/.*", "", $$2); print $$2; exit}')"
+          else
+            outside="$$card"
+          fi
+        done
+        ip link set "$$outside" up
+        if arping -D -q -c 2 -w 3 -I "$$outside" "$${address%/*}"; then
+          ip addr add "$$address" dev "$$outside"
+        else
+          echo "$${address%/*} is already used by another device"; sleep 30; exit 1
+        fi
+        arping -U -q -c 2 -w 3 -I "$$outside" "$${address%/*}" || true
+
+        # One route per "service NAME URL" line.
+        {
+          echo "http:"
+          echo "  routers:"
+          sed -n 's/^service //p' /data/proxy.conf | tr -d '\r' | while read -r name url; do
+            printf '    %s: {rule: "Host(`%s.%s`)", entryPoints: [websecure], service: %s}\n' "$$name" "$$name" "$$domain" "$$name"
+          done
+          echo "  services:"
+          sed -n 's/^service //p' /data/proxy.conf | tr -d '\r' | while read -r name url; do
+            printf '    %s: {loadBalancer: {servers: [{url: "%s"}]}}\n' "$$name" "$$url"
+          done
+        } > /tmp/routes.yml
+
+        # Some routers intercept DNS and answer from an old cache, so wait a fixed time
+        # for the certificate record instead of checking for it from here.
+        exec traefik \
+          --global.checknewversion=false \
+          --global.sendanonymoususage=false \
+          --log.level=INFO \
+          --api.insecure=true \
+          --entrypoints.traefik.address="$$inside:8080" \
+          --entrypoints.web.address=:80 \
+          --entrypoints.web.http.redirections.entrypoint.to=websecure \
+          --entrypoints.websecure.address=:443 \
+          --entrypoints.websecure.http.tls.certresolver=cloudflare \
+          --entrypoints.websecure.http.tls.domains[0].main="$$domain" \
+          --entrypoints.websecure.http.tls.domains[0].sans="*.$$domain" \
+          --certificatesresolvers.cloudflare.acme.storage=/data/certificates.json \
+          --certificatesresolvers.cloudflare.acme.dnschallenge.provider=cloudflare \
+          --certificatesresolvers.cloudflare.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53 \
+          --certificatesresolvers.cloudflare.acme.dnschallenge.propagation.disablechecks=true \
+          --certificatesresolvers.cloudflare.acme.dnschallenge.propagation.delaybeforechecks=45s \
+          --providers.file.filename=/tmp/routes.yml
+    volumes:
+      - ${APP_DATA_DIR}/data/proxy:/data
+    networks:
+      default:
+      home:
+
+networks:
+  # A direct connection to the home network, because Umbrel already uses ports 80 and 443.
+  home:
+    driver: macvlan
+    driver_opts:
+      parent: ${APP_FEAR_PROXY_INTERFACE}
+    # The server sets its own address from proxy.conf.
+    enable_ipv4: false

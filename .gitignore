@@ -1,3 +1,4 @@
 *private_key*
 *.conf
 .env*
+*token*

@@ -11,3 +11,21 @@ Transmission that can only reach the internet through Proton VPN, using [Gluetun
 - The WireGuard private key is read from `data/gluetun/wireguard_private_key` in the app's data folder on the Umbrel. **Never commit a key to this repository.**
 
 Needs a paid Proton plan and a WireGuard configuration made with NAT-PMP (port forwarding) turned on.
+
+## Home Addresses
+
+Opens apps at names such as `watch.example.com` on the home network, using [Traefik](https://github.com/traefik/traefik) and a free Let's Encrypt certificate. It takes its own address on the home network, because Umbrel already uses ports 80 and 443. Nothing is opened to the internet.
+
+Save two files in `data/proxy` in the app's data folder on the Umbrel. **Never commit either one.**
+
+- `cloudflare_token`: a Cloudflare token made from the "Edit zone DNS" template, limited to your domain.
+- `proxy.conf`: your domain, a free address outside your router's automatic range, and one line per app:
+
+```
+domain example.com
+address 192.168.1.5/24
+service watch http://jellyfin_server_1:8096
+service request http://jellyseerr_server_1:5055
+```
+
+In Cloudflare, add an `A` record named `*` that points to that address, with the proxy turned off (grey cloud). Restart the app after changing `proxy.conf`.
