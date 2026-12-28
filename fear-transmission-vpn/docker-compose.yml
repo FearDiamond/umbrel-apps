@@ -9,11 +9,14 @@ services:
   # Needs NET_ADMIN and /dev/net/tun to create the VPN tunnel and its firewall.
   vpn:
     image: qmcgaw/gluetun:v3.41.4@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
-    # Waits for the key, so the app can be installed before the key is added.
+    # Gluetun runs post-rules.txt after its own firewall rules. This one stops the downloader from
+    # starting connections to the Umbrel, its apps or the home network. Replies still work, so
+    # Radarr and Sonarr can use it. "set -e" keeps the app offline if the rule cannot be written.
+    # Then waits for the key, so the app can be installed before the key is added.
     entrypoint:
       - /bin/sh
       - -c
-      - until [ -s /gluetun/wireguard_private_key ]; do echo "Waiting for wireguard_private_key"; sleep 5; done; exec /gluetun-entrypoint
+      - set -e; mkdir -p /iptables; echo "iptables -I OUTPUT 1 -o eth0 -d 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 -m conntrack --ctstate NEW -j DROP" > /iptables/post-rules.txt; until [ -s /gluetun/wireguard_private_key ]; do echo "Waiting for wireguard_private_key"; sleep 5; done; exec /gluetun-entrypoint
     cap_add:
       - NET_ADMIN
     devices:

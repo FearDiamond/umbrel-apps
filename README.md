@@ -7,6 +7,7 @@ A small app store for a home Umbrel. To add it, open the App Store on your Umbre
 Transmission that can only reach the internet through Proton VPN, using [Gluetun](https://github.com/qdm12/gluetun). It stands in for the official Transmission app, so Radarr, Sonarr and Prowlarr can use it.
 
 - Transmission shares Gluetun's network and has none of its own. If the VPN is down, it is offline.
+- It cannot start connections to the Umbrel, its other apps or the home network. It only answers them.
 - Proton's forwarded port is passed to Transmission automatically.
 - The WireGuard private key is read from `data/gluetun/wireguard_private_key` in the app's data folder on the Umbrel. **Never commit a key to this repository.**
 
