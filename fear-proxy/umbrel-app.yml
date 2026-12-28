@@ -4,14 +4,14 @@ storage:
   dataRoot: data
 category: networking
 name: Home Addresses
-version: "1.0.0"
+version: "1.0.1"
 tagline: Open your apps at your own domain, at home only
 description: >-
   Gives your Umbrel apps addresses such as watch.example.com, with a trusted certificate and no port number. They work on your home network without installing anything on the TV, phone or computer. Nothing is opened to the internet.
 
 
   Setup: point your domain at Cloudflare, then save "cloudflare_token" and "proxy.conf" in this app's data/proxy folder. The README in the repository shows what goes in them. Until then, the app waits.
-releaseNotes: ""
+releaseNotes: "People who sign in to Jellyfin without a password no longer see a password box."
 developer: Traefik Labs
 website: https://traefik.io/traefik/
 dependencies: []

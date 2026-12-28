@@ -48,12 +48,99 @@ services:
         fi
         arping -U -q -c 2 -w 3 -I "$$outside" "$${address%/*}" || true
 
+        # "nopassword NAME USER" lines: people who sign in to Jellyfin with a blank password.
+        # Jellyfin 12 says everyone has a password, so its sign-in screen asks for one. This
+        # corrects only the list of names on that screen. If it cannot load, Traefik drops the
+        # extra route and the normal password box comes back.
+        plugin=/plugins-local/src/fear.local/signin
+        mkdir -p "$$plugin"
+        printf 'module fear.local/signin\n\ngo 1.21\n' > "$$plugin/go.mod"
+        printf 'displayName: Sign-in list\ntype: middleware\nimport: fear.local/signin\nsummary: Marks people without a password\ntestData:\n  users: [Test]\n' > "$$plugin/.traefik.yml"
+        cat > "$$plugin/signin.go" <<'GO'
+        package signin
+
+        import (
+        	"bytes"
+        	"context"
+        	"encoding/json"
+        	"net/http"
+        	"strconv"
+        	"strings"
+        )
+
+        type Config struct {
+        	Users []string `json:"users,omitempty"`
+        }
+
+        func CreateConfig() *Config { return &Config{} }
+
+        type handler struct {
+        	next  http.Handler
+        	users map[string]bool
+        }
+
+        func New(_ context.Context, next http.Handler, config *Config, _ string) (http.Handler, error) {
+        	users := map[string]bool{}
+        	for _, name := range config.Users {
+        		users[strings.ToLower(name)] = true
+        	}
+        	return &handler{next: next, users: users}, nil
+        }
+
+        type recorder struct {
+        	header http.Header
+        	status int
+        	body   bytes.Buffer
+        }
+
+        func (r *recorder) Header() http.Header         { return r.header }
+        func (r *recorder) WriteHeader(status int)      { r.status = status }
+        func (r *recorder) Write(b []byte) (int, error) { return r.body.Write(b) }
+
+        func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+        	req.Header.Del("Accept-Encoding")
+        	rec := &recorder{header: http.Header{}, status: http.StatusOK}
+        	h.next.ServeHTTP(rec, req)
+        	body := rec.body.Bytes()
+        	var list []map[string]interface{}
+        	if rec.status == http.StatusOK && json.Unmarshal(body, &list) == nil {
+        		for _, user := range list {
+        			name, _ := user["Name"].(string)
+        			if h.users[strings.ToLower(name)] {
+        				user["HasPassword"] = false
+        				user["HasConfiguredPassword"] = false
+        			}
+        		}
+        		if changed, err := json.Marshal(list); err == nil {
+        			body = changed
+        		}
+        	}
+        	for key, values := range rec.header {
+        		w.Header()[key] = values
+        	}
+        	if req.Method != http.MethodHead && len(body) > 0 {
+        		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+        	}
+        	w.WriteHeader(rec.status)
+        	_, _ = w.Write(body)
+        }
+        GO
+
         # One route per "service NAME URL" line.
         {
           echo "http:"
           echo "  routers:"
           sed -n 's/^service //p' /data/proxy.conf | tr -d '\r' | while read -r name url; do
             printf '    %s: {rule: "Host(`%s.%s`)", entryPoints: [websecure], service: %s}\n' "$$name" "$$name" "$$domain" "$$name"
+          done
+          sed -n 's/^nopassword //p' /data/proxy.conf | tr -d '\r' | cut -d ' ' -f 1 | sort -u | while read -r name; do
+            printf '    %s-signin: {rule: "Host(`%s.%s`) && PathRegexp(`(?i)^/(emby/|mediabrowser/)?users/public/?$$`)", entryPoints: [websecure], service: %s, middlewares: [%s-signin]}\n' "$$name" "$$name" "$$domain" "$$name" "$$name"
+          done
+          if grep -q '^nopassword ' /data/proxy.conf; then echo "  middlewares:"; fi
+          sed -n 's/^nopassword //p' /data/proxy.conf | tr -d '\r' | cut -d ' ' -f 1 | sort -u | while read -r name; do
+            printf '    %s-signin: {plugin: {signin: {users: [' "$$name"
+            sed -n "s/^nopassword $$name //p" /data/proxy.conf | tr -d '\r' | while read -r user; do printf '"%s", ' "$$user"; done
+            printf ']}}}\n'
           done
           echo "  services:"
           sed -n 's/^service //p' /data/proxy.conf | tr -d '\r' | while read -r name url; do
@@ -80,6 +167,7 @@ services:
           --certificatesresolvers.cloudflare.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53 \
           --certificatesresolvers.cloudflare.acme.dnschallenge.propagation.disablechecks=true \
           --certificatesresolvers.cloudflare.acme.dnschallenge.propagation.delaybeforechecks=45s \
+          --experimental.localplugins.signin.modulename=fear.local/signin \
           --providers.file.filename=/tmp/routes.yml
     volumes:
       - ${APP_DATA_DIR}/data/proxy:/data
