@@ -11,7 +11,7 @@ description: >-
 
 
   Setup: point your domain at Cloudflare, then save "cloudflare_token" and "proxy.conf" in this app's data/proxy folder. The README in the repository shows what goes in them. Until then, the app waits.
-releaseNotes: "People who sign in to Jellyfin without a password no longer see a password box."
+releaseNotes: "Adds an optional Jellyfin address for shared TVs, with one-tap sign-in for the people you choose."
 developer: Traefik Labs
 website: https://traefik.io/traefik/
 dependencies: []

@@ -30,6 +30,11 @@ service watch http://jellyfin_server_1:8096
 service request http://jellyseerr_server_1:5055
 ```
 
-Optional: if someone signs in to Jellyfin with a blank password, add `nopassword watch NAME` (one line per person, `watch` being Jellyfin's service name). Picking that person on the sign-in screen then signs them straight in. Without it, Jellyfin 12 shows a password box for everyone. Remove the line if that person sets a password.
+Optional: a separate Jellyfin address for shared TVs. Add the line `tv tv watch` to `proxy.conf` (the TV's name, then Jellyfin's service name) and save a Jellyfin API key (**Dashboard > API Keys**) as `jellyfin_key` in the same folder. **Never commit it.** Quick Connect must be on in Jellyfin, which is the default. Then:
+
+- `tv.example.com` shows a tile for each person you choose and signs them in with one tap, even if they have a password. Choose people in Jellyfin: **Dashboard > Users >** the person **> Hide this user from login screens**. Administrators still need their password.
+- `watch.example.com` lists nobody, so people sign in to their own account on their own devices.
+
+Anyone on your home network can open the TV address, so only show people who are fine with that.
 
 In Cloudflare, add an `A` record named `*` that points to that address, with the proxy turned off (grey cloud). Restart the app after changing `proxy.conf`.

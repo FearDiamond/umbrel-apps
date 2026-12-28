@@ -17,6 +17,7 @@ services:
     # Settings come from data/proxy on the Umbrel, never from this repository:
     #   cloudflare_token   Cloudflare token with "Edit zone DNS" for the domain
     #   proxy.conf         domain, address and services (see the README)
+    #   jellyfin_key       only for a TV address: a Jellyfin API key
     entrypoint:
       - /bin/sh
       - -euc
@@ -48,14 +49,15 @@ services:
         fi
         arping -U -q -c 2 -w 3 -I "$$outside" "$${address%/*}" || true
 
-        # "nopassword NAME USER" lines: people who sign in to Jellyfin with a blank password.
-        # Jellyfin 12 says everyone has a password, so its sign-in screen asks for one. This
-        # corrects only the list of names on that screen. If it cannot load, Traefik drops the
-        # extra route and the normal password box comes back.
+        # "tv NAME SERVICE" line: a second Jellyfin address for shared TVs. It shows the people
+        # who are not hidden from Jellyfin's sign-in screen and signs them in with one tap.
+        # SERVICE's own address then lists nobody, so people type their own name there.
+        # If the plugin cannot load, Traefik drops the extra routes and both addresses show
+        # Jellyfin's normal sign-in screen.
         plugin=/plugins-local/src/fear.local/signin
         mkdir -p "$$plugin"
         printf 'module fear.local/signin\n\ngo 1.21\n' > "$$plugin/go.mod"
-        printf 'displayName: Sign-in list\ntype: middleware\nimport: fear.local/signin\nsummary: Marks people without a password\ntestData:\n  users: [Test]\n' > "$$plugin/.traefik.yml"
+        printf 'displayName: TV sign-in\ntype: middleware\nimport: fear.local/signin\nsummary: One-tap sign-in for shared TVs\ntestData:\n  tv: false\n' > "$$plugin/.traefik.yml"
         cat > "$$plugin/signin.go" <<'GO'
         package signin
 
@@ -63,28 +65,41 @@ services:
         	"bytes"
         	"context"
         	"encoding/json"
+        	"errors"
+        	"io"
         	"net/http"
+        	"net/url"
+        	"os"
         	"strconv"
         	"strings"
         )
 
         type Config struct {
-        	Users []string `json:"users,omitempty"`
+        	TV      bool   `json:"tv,omitempty"`
+        	KeyFile string `json:"keyFile,omitempty"`
         }
 
         func CreateConfig() *Config { return &Config{} }
 
         type handler struct {
-        	next  http.Handler
-        	users map[string]bool
+        	next http.Handler
+        	tv   bool
+        	key  string
         }
 
         func New(_ context.Context, next http.Handler, config *Config, _ string) (http.Handler, error) {
-        	users := map[string]bool{}
-        	for _, name := range config.Users {
-        		users[strings.ToLower(name)] = true
+        	h := &handler{next: next, tv: config.TV}
+        	if h.tv {
+        		key, err := os.ReadFile(config.KeyFile)
+        		if err != nil {
+        			return nil, err
+        		}
+        		h.key = strings.TrimSpace(string(key))
+        		if h.key == "" {
+        			return nil, errors.New("the Jellyfin key file is empty")
+        		}
         	}
-        	return &handler{next: next, users: users}, nil
+        	return h, nil
         }
 
         type recorder struct {
@@ -97,51 +112,188 @@ services:
         func (r *recorder) WriteHeader(status int)      { r.status = status }
         func (r *recorder) Write(b []byte) (int, error) { return r.body.Write(b) }
 
-        func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+        // ask sends Jellyfin a request based on the one from the TV or phone.
+        func (h *handler) ask(from *http.Request, method, path string, query url.Values, body []byte, auth string) *recorder {
+        	req := from.Clone(from.Context())
+        	req.Method = method
+        	req.URL.Path = path
+        	req.URL.RawPath = ""
+        	req.URL.RawQuery = query.Encode()
+        	req.RequestURI = req.URL.RequestURI()
+        	req.Body = io.NopCloser(bytes.NewReader(body))
+        	req.ContentLength = int64(len(body))
+        	req.Header.Del("Content-Length")
         	req.Header.Del("Accept-Encoding")
+        	req.Header.Del("If-None-Match")
+        	if len(body) > 0 {
+        		req.Header.Set("Content-Type", "application/json")
+        	}
+        	if auth != "" {
+        		req.Header.Del("X-Emby-Authorization")
+        		req.Header.Del("X-Emby-Token")
+        		req.Header.Del("X-MediaBrowser-Token")
+        		req.Header.Set("Authorization", auth)
+        	}
         	rec := &recorder{header: http.Header{}, status: http.StatusOK}
         	h.next.ServeHTTP(rec, req)
-        	body := rec.body.Bytes()
-        	var list []map[string]interface{}
-        	if rec.status == http.StatusOK && json.Unmarshal(body, &list) == nil {
-        		for _, user := range list {
-        			name, _ := user["Name"].(string)
-        			if h.users[strings.ToLower(name)] {
-        				user["HasPassword"] = false
-        				user["HasConfiguredPassword"] = false
-        			}
-        		}
-        		if changed, err := json.Marshal(list); err == nil {
-        			body = changed
-        		}
-        	}
+        	return rec
+        }
+
+        func send(w http.ResponseWriter, rec *recorder, body []byte) {
         	for key, values := range rec.header {
         		w.Header()[key] = values
         	}
-        	if req.Method != http.MethodHead && len(body) > 0 {
-        		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-        	}
+        	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
         	w.WriteHeader(rec.status)
         	_, _ = w.Write(body)
         }
+
+        // oneTap says whether a person on the sign-in list may sign in on the TV with one tap.
+        // Administrators always need their password.
+        func oneTap(user map[string]interface{}) bool {
+        	policy, ok := user["Policy"].(map[string]interface{})
+        	if !ok {
+        		return false
+        	}
+        	admin, ok := policy["IsAdministrator"].(bool)
+        	return ok && !admin
+        }
+
+        func (h *handler) people(req *http.Request) (*recorder, []map[string]interface{}) {
+        	var users []map[string]interface{}
+        	rec := h.ask(req, http.MethodGet, "/Users/Public", nil, nil, "")
+        	if rec.status != http.StatusOK || json.Unmarshal(rec.body.Bytes(), &users) != nil {
+        		return rec, nil
+        	}
+        	return rec, users
+        }
+
+        func (h *handler) list(w http.ResponseWriter, req *http.Request) {
+        	rec, users := h.people(req)
+        	if users == nil {
+        		send(w, rec, rec.body.Bytes())
+        		return
+        	}
+        	if !h.tv {
+        		send(w, rec, []byte("[]"))
+        		return
+        	}
+        	for _, user := range users {
+        		if oneTap(user) {
+        			user["HasPassword"] = false
+        			user["HasConfiguredPassword"] = false
+        		}
+        	}
+        	body, err := json.Marshal(users)
+        	if err != nil {
+        		body = rec.body.Bytes()
+        	}
+        	send(w, rec, body)
+        }
+
+        // signIn uses Jellyfin's Quick Connect, so it works whether or not the person has a password.
+        // It returns nil for anything it should not or cannot handle.
+        func (h *handler) signIn(req *http.Request, body []byte) *recorder {
+        	var form map[string]interface{}
+        	if json.Unmarshal(body, &form) != nil {
+        		return nil
+        	}
+        	name := ""
+        	for key, value := range form {
+        		text, _ := value.(string)
+        		field := strings.ToLower(key)
+        		if field == "username" {
+        			name = text
+        		}
+        		if (field == "pw" || field == "password") && text != "" {
+        			return nil
+        		}
+        	}
+        	if name == "" {
+        		return nil
+        	}
+
+        	id := ""
+        	_, users := h.people(req)
+        	for _, user := range users {
+        		found, _ := user["Name"].(string)
+        		if strings.EqualFold(found, name) && oneTap(user) {
+        			id, _ = user["Id"].(string)
+        		}
+        	}
+        	if id == "" {
+        		return nil
+        	}
+
+        	var code map[string]interface{}
+        	rec := h.ask(req, http.MethodPost, "/QuickConnect/Initiate", nil, nil, "")
+        	if rec.status != http.StatusOK || json.Unmarshal(rec.body.Bytes(), &code) != nil {
+        		return nil
+        	}
+        	number, _ := code["Code"].(string)
+        	secret, _ := code["Secret"].(string)
+        	if number == "" || secret == "" {
+        		return nil
+        	}
+        	query := url.Values{"code": {number}, "userId": {id}}
+        	rec = h.ask(req, http.MethodPost, "/QuickConnect/Authorize", query, nil, "MediaBrowser Token=\""+h.key+"\"")
+        	if rec.status != http.StatusOK || strings.TrimSpace(rec.body.String()) != "true" {
+        		return nil
+        	}
+        	proof, err := json.Marshal(map[string]string{"Secret": secret})
+        	if err != nil {
+        		return nil
+        	}
+        	rec = h.ask(req, http.MethodPost, "/Users/AuthenticateWithQuickConnect", nil, proof, "")
+        	if rec.status != http.StatusOK {
+        		return nil
+        	}
+        	return rec
+        }
+
+        func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+        	path := strings.ToLower(strings.TrimSuffix(req.URL.Path, "/"))
+        	if req.Method == http.MethodGet && strings.HasSuffix(path, "/users/public") {
+        		h.list(w, req)
+        		return
+        	}
+        	if h.tv && req.Method == http.MethodPost && strings.HasSuffix(path, "/users/authenticatebyname") {
+        		body, err := io.ReadAll(io.LimitReader(req.Body, 65537))
+        		if err != nil || len(body) > 65536 {
+        			http.Error(w, "Bad request", http.StatusBadRequest)
+        			return
+        		}
+        		if rec := h.signIn(req, body); rec != nil {
+        			send(w, rec, rec.body.Bytes())
+        			return
+        		}
+        		// Anything else, such as a typed password, goes to Jellyfin unchanged.
+        		req.Body = io.NopCloser(bytes.NewReader(body))
+        		req.ContentLength = int64(len(body))
+        	}
+        	h.next.ServeHTTP(w, req)
+        }
         GO
 
-        # One route per "service NAME URL" line.
+        # One route per "service NAME URL" line, plus the TV address.
+        tv_line="$$(value tv)"
+        tv="$${tv_line%% *}"
+        tv_service="$${tv_line##* }"
         {
           echo "http:"
           echo "  routers:"
           sed -n 's/^service //p' /data/proxy.conf | tr -d '\r' | while read -r name url; do
             printf '    %s: {rule: "Host(`%s.%s`)", entryPoints: [websecure], service: %s}\n' "$$name" "$$name" "$$domain" "$$name"
           done
-          sed -n 's/^nopassword //p' /data/proxy.conf | tr -d '\r' | cut -d ' ' -f 1 | sort -u | while read -r name; do
-            printf '    %s-signin: {rule: "Host(`%s.%s`) && PathRegexp(`(?i)^/(emby/|mediabrowser/)?users/public/?$$`)", entryPoints: [websecure], service: %s, middlewares: [%s-signin]}\n' "$$name" "$$name" "$$domain" "$$name" "$$name"
-          done
-          if grep -q '^nopassword ' /data/proxy.conf; then echo "  middlewares:"; fi
-          sed -n 's/^nopassword //p' /data/proxy.conf | tr -d '\r' | cut -d ' ' -f 1 | sort -u | while read -r name; do
-            printf '    %s-signin: {plugin: {signin: {users: [' "$$name"
-            sed -n "s/^nopassword $$name //p" /data/proxy.conf | tr -d '\r' | while read -r user; do printf '"%s", ' "$$user"; done
-            printf ']}}}\n'
-          done
+          if [ -n "$$tv" ]; then
+            paths='PathRegexp(`(?i)^/(emby/|mediabrowser/)?users/(public|authenticatebyname)/?$$`)'
+            printf '    %s: {rule: "Host(`%s.%s`)", entryPoints: [websecure], service: %s}\n' "$$tv" "$$tv" "$$domain" "$$tv_service"
+            printf '    %s-signin: {rule: "Host(`%s.%s`) && %s", entryPoints: [websecure], service: %s, middlewares: [tv-signin]}\n' "$$tv" "$$tv" "$$domain" "$$paths" "$$tv_service"
+            printf '    %s-signin: {rule: "Host(`%s.%s`) && %s", entryPoints: [websecure], service: %s, middlewares: [own-signin]}\n' "$$tv_service" "$$tv_service" "$$domain" "$$paths" "$$tv_service"
+            echo "  middlewares:"
+            echo "    tv-signin: {plugin: {signin: {tv: true, keyFile: /data/jellyfin_key}}}"
+            echo "    own-signin: {plugin: {signin: {tv: false}}}"
+          fi
           echo "  services:"
           sed -n 's/^service //p' /data/proxy.conf | tr -d '\r' | while read -r name url; do
             printf '    %s: {loadBalancer: {servers: [{url: "%s"}]}}\n' "$$name" "$$url"
