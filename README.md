@@ -8,6 +8,7 @@ Transmission that can only reach the internet through Proton VPN, using [Gluetun
 
 - Transmission shares Gluetun's network and has none of its own. If the VPN is down, it is offline.
 - It cannot start connections to the Umbrel, its other apps or the home network. It only answers them.
+- Other apps can use the VPN through a web proxy. For Prowlarr, open **Settings > General > Proxy** and enter host `fear-transmission-vpn_vpn_1` and port `8888`.
 - Proton's forwarded port is passed to Transmission automatically.
 - The WireGuard private key is read from `data/gluetun/wireguard_private_key` in the app's data folder on the Umbrel. **Never commit a key to this repository.**
 

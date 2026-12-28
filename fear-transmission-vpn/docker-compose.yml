@@ -31,6 +31,10 @@ services:
       VPN_PORT_FORWARDING_UP_COMMAND: /bin/sh /set-peer-port.sh {{PORT}}
       # Lets Umbrel, Radarr and Sonarr reach Transmission over the local network.
       FIREWALL_INPUT_PORTS: "9091"
+      # A web proxy on port 8888, so Prowlarr can search through the VPN too. Only Umbrel's apps
+      # can reach it, because the port is not published.
+      HTTPPROXY: "on"
+      HTTPPROXY_STEALTH: "on"
     volumes:
       - ${APP_DATA_DIR}/data/gluetun:/gluetun
       - ${APP_DATA_DIR}/set-peer-port.sh:/set-peer-port.sh:ro
