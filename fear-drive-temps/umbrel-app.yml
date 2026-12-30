@@ -1,0 +1,55 @@
+manifestVersion: 1
+id: fear-drive-temps
+category: files
+name: Drive Temps
+version: "1.0.0"
+tagline: Hard drive temperatures on your home screen
+description: >-
+  Shows the temperature of every hard drive, and of the processor, in a home screen widget.
+
+
+  It only displays the readings saved by the heat-guard service in Home/heat-guard. Without that service it shows "No reading".
+releaseNotes: ""
+developer: FearDiamond
+website: https://github.com/FearDiamond/umbrel-apps
+dependencies: []
+repo: https://github.com/FearDiamond/umbrel-apps
+support: https://github.com/FearDiamond/umbrel-apps/issues
+port: 9193
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2Ij48cmVjdCB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgZmlsbD0iIzFmNGU1ZiIvPjxyZWN0IHg9IjQyIiB5PSI1MCIgd2lkdGg9IjExMiIgaGVpZ2h0PSIxNTYiIHJ4PSIxNCIgZmlsbD0iI2U5ZWVmMCIvPjxjaXJjbGUgY3g9Ijk4IiBjeT0iMTEyIiByPSIzOCIgZmlsbD0iIzFmNGU1ZiIvPjxjaXJjbGUgY3g9Ijk4IiBjeT0iMTEyIiByPSIxMSIgZmlsbD0iI2U5ZWVmMCIvPjxyZWN0IHg9IjYyIiB5PSIxNzYiIHdpZHRoPSI1MCIgaGVpZ2h0PSIxMCIgcng9IjUiIGZpbGw9IiMxZjRlNWYiLz48cGF0aCBkPSJNMTc4IDY2YTE2IDE2IDAgMCAxIDMyIDB2ODRhMzAgMzAgMCAxIDEtMzIgMHoiIGZpbGw9IiNlOWVlZjAiLz48cGF0aCBkPSJNMTg4IDEwMGgxMnY1OGExOCAxOCAwIDEgMS0xMiAweiIgZmlsbD0iI2YwNjQzYyIvPjwvc3ZnPg==
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+submitter: FearDiamond
+submission: https://github.com/FearDiamond/umbrel-apps
+widgets:
+  - id: "drives"
+    type: "list"
+    refresh: "30s"
+    endpoint: "server:8080/widgets/drives"
+    link: ""
+    example:
+      type: "list"
+      link: ""
+      items:
+        - text: "AAA1 29°C · AAA2 29°C"
+        - text: "AAA3 28°C · AAA4 28°C"
+        - text: "AAA5 27°C · AAA6 24°C"
+  - id: "summary"
+    type: "four-stats"
+    refresh: "30s"
+    endpoint: "server:8080/widgets/summary"
+    link: ""
+    example:
+      type: "four-stats"
+      link: ""
+      items:
+        - title: "Hottest drive"
+          text: "29°C"
+        - title: "Coolest drive"
+          text: "24°C"
+        - title: "Processor"
+          text: "30°C"
+        - title: "Status"
+          text: "Normal"

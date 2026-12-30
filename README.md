@@ -38,3 +38,7 @@ Optional: a separate Jellyfin address for shared TVs. Add the line `tv tv watch`
 Anyone on your home network can open the TV address, so only show people who are fine with that.
 
 In Cloudflare, add an `A` record named `*` that points to that address, with the proxy turned off (grey cloud). Restart the app after changing `proxy.conf`.
+
+## Drive Temps
+
+Shows hard drive and processor temperatures in a home screen widget. It only reads `Home/heat-guard/now.txt`, which a separate `heat-guard` service on the Umbrel must keep up to date; without it, the widget says "No reading". The warning levels in `docker-compose.yml` should match that service.
